@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pixel Dissolution — Fresh Start</title>
+  <style>
+    :root {
+      --bg: #111316;
+      --panel: #1b1f24;
+      --accent: #6ee7b7;
+      --accent-2: #60a5fa;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; color: #e5e7eb; background: radial-gradient(1200px 600px at 20% -20%, #0b0e12 0%, var(--bg) 40%, #0b0e12 100%); }
+    .container { max-width: 980px; margin: 24px auto 48px; padding: 0 16px; }
+    h1 { font-weight: 700; letter-spacing: 0.2px; margin: 0 0 16px; }
+
+    .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; background: linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01)); border: 1px solid #232831; border-radius: 16px; padding: 16px; backdrop-filter: blur(2px); }
+    .control { background: var(--panel); border: 1px solid #232831; border-radius: 12px; padding: 12px; }
+    .control label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 6px; }
+    .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    input[type="file"] { width: 100%; color: #e5e7eb; }
+    input[type="range"] { width: 140px; }
+    .value { font-variant-numeric: tabular-nums; color: #fff; min-width: 36px; display: inline-block; text-align: right; }
+
+    .buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+    button { appearance: none; border: 1px solid #233041; background: #18212b; color: #e5e7eb; padding: 10px 14px; border-radius: 12px; cursor: pointer; transition: transform 0.03s ease, border-color 0.2s ease; font-weight: 600; }
+    button:hover { border-color: #334155; }
+    button:active { transform: translateY(1px); }
+    .primary { background: linear-gradient(180deg, #1f2937, #111827); border-color: #334155; }
+    .accent { background: linear-gradient(180deg, rgba(110,231,183,.15), rgba(110,231,183,.06)); border-color: rgba(110,231,183,.45); }
+    .accent-2 { background: linear-gradient(180deg, rgba(96,165,250,.15), rgba(96,165,250,.06)); border-color: rgba(96,165,250,.45); }
+    .danger { background: linear-gradient(180deg, rgba(239,68,68,.15), rgba(239,68,68,.06)); border-color: rgba(239,68,68,.45); }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+
+    .stage { margin-top: 16px; display: grid; grid-template-columns: 1fr; justify-items: center; }
+    .canvas-wrap { border: 1px solid #232831; border-radius: 16px; overflow: hidden; background: #000; box-shadow: 0 10px 30px rgba(0,0,0,.45) inset; }
+    canvas { display: block; }
+
+    .meta { margin-top: 10px; color: var(--muted); font-size: 13px; display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Pixel Dissolution — Fresh Start</h1>
+    <div class="controls">
+      <div class="control">
+        <label>Upload image</label>
+        <input id="imageInput" type="file" accept="image/*" />
+      </div>
+
+      <div class="control">
+        <label>Pixel size</label>
+        <div class="row">
+          <input id="pixelSize" type="range" min="2" max="24" step="1" value="6" />
+          <span class="value" id="pixelSizeValue">6</span>
+        </div>
+        <small style="color:var(--muted)">Smaller → more particles (slower)</small>
+      </div>
+
+      <div class="control">
+        <label>Time scale</label>
+        <div class="row">
+          <input id="timeScale" type="range" min="0.05" max="2.0" step="0.05" value="1.00" />
+          <span class="value" id="timeScaleValue">1.00×</span>
+        </div>
+        <small style="color:var(--muted)">Lower values slow the motion</small>
+      </div>
+
+      <div class="control">
+        <label>Controls</label>
+        <div class="buttons">
+          <button id="dissolveBtn" class="accent">Dissolve</button>
+          <button id="reverseBtn" class="accent-2">Reverse</button>
+          <button id="playPauseBtn" class="primary">Pause</button>
+          <button id="resetBtn" class="danger">Reset</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="canvas-wrap">
+        <canvas id="canvas" width="720" height="480"></canvas>
+      </div>
+      <div class="meta">
+        <span><span class="dot"></span> <strong id="stateText">Idle</strong></span>
+        <span id="countText">Particles: 0</span>
+        <span id="dirText">Direction: Forward</span>
+        <span id="frameText">Frame: 0</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // --- Utility helpers ----------------------------------------------------
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+    // Reflect a coordinate across a boundary; handles overshoot and remains reversible
+    function reflectPosition(pos, min, max, v) {
+      // Using while-loop so large steps still reflect correctly
+      const span = max - min;
+      while (pos < min || pos > max) {
+        if (pos < min) {
+          pos = min + (min - pos); // mirror
+          v = -v;
+        } else if (pos > max) {
+          pos = max - (pos - max); // mirror
+          v = -v;
+        }
+      }
+      return { pos, v };
+    }
+
+    // --- Particle -----------------------------------------------------------
+    class Particle {
+      constructor(x, y, color, size) {
+        this.x0 = x; this.y0 = y; // initial (image) position
+        this.x = x; this.y = y;
+        this.color = color;
+        this.size = size;
+        // random unit direction * random speed
+        const ang = Math.random() * Math.PI * 2;
+        const speed = 0.5 + Math.random() * 3.0; // px / frame (base)
+        this.vx = Math.cos(ang) * speed;
+        this.vy = Math.sin(ang) * speed;
+      }
+      step(dt, dir, W, H) {
+        // dt: time scaling (>=0), dir: +1 or -1
+        const s = this.size;
+        const maxX = W - s, maxY = H - s;
+        // advance
+        this.x += this.vx * dt * dir;
+        this.y += this.vy * dt * dir;
+        // reflect against walls using exact mirroring (reversible)
+        let r;
+        r = reflectPosition(this.x, 0, maxX, this.vx); this.x = r.pos; this.vx = r.v;
+        r = reflectPosition(this.y, 0, maxY, this.vy); this.y = r.pos; this.vy = r.v;
+      }
+      draw(ctx) {
+        ctx.fillStyle = this.color;
+        ctx.fillRect(this.x, this.y, this.size, this.size);
+      }
+      reset() { this.x = this.x0; this.y = this.y0; }
+    }
+
+    // --- App ---------------------------------------------------------------
+    class App {
+      constructor() {
+        this.canvas = document.getElementById('canvas');
+        this.ctx = this.canvas.getContext('2d');
+        this.W = this.canvas.width; this.H = this.canvas.height;
+
+        this.imageInput = document.getElementById('imageInput');
+        this.pixelSizeEl = document.getElementById('pixelSize');
+        this.pixelSizeValue = document.getElementById('pixelSizeValue');
+        this.timeScaleEl = document.getElementById('timeScale');
+        this.timeScaleValue = document.getElementById('timeScaleValue');
+
+        this.dissolveBtn = document.getElementById('dissolveBtn');
+        this.reverseBtn = document.getElementById('reverseBtn');
+        this.playPauseBtn = document.getElementById('playPauseBtn');
+        this.resetBtn = document.getElementById('resetBtn');
+
+        this.stateText = document.getElementById('stateText');
+        this.countText = document.getElementById('countText');
+        this.dirText = document.getElementById('dirText');
+        this.frameText = document.getElementById('frameText');
+
+        this.baseImageData = null; // Image pixels showing the loaded/default image
+        this.particles = [];
+        this.running = false;
+        this.dir = 1; // +1 forward, -1 reverse
+        this.frame = 0;
+
+        // init
+        this.bind();
+        this.drawDefault();
+      }
+
+      bind() {
+        this.imageInput.addEventListener('change', (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (file) this.loadFile(file);
+        });
+        this.pixelSizeEl.addEventListener('input', () => {
+          this.pixelSizeValue.textContent = this.pixelSizeEl.value;
+        });
+        this.timeScaleEl.addEventListener('input', () => {
+          this.timeScaleValue.textContent = Number(this.timeScaleEl.value).toFixed(2) + '×';
+        });
+        this.dissolveBtn.addEventListener('click', () => this.dissolve());
+        this.reverseBtn.addEventListener('click', () => this.reverse());
+        this.playPauseBtn.addEventListener('click', () => this.toggle());
+        this.resetBtn.addEventListener('click', () => this.reset());
+      }
+
+      setState(text) { this.stateText.textContent = text; }
+      setDirText() { this.dirText.textContent = 'Direction: ' + (this.dir === 1 ? 'Forward' : 'Reverse'); }
+      setCount() { this.countText.textContent = 'Particles: ' + this.particles.length.toLocaleString(); }
+      setFrame() { this.frameText.textContent = 'Frame: ' + this.frame; }
+
+      drawDefault() {
+        // A simple default graphic
+        const g = this.ctx.createLinearGradient(0, 0, this.W, this.H);
+        g.addColorStop(0, '#f59e0b');
+        g.addColorStop(0.5, '#8b5cf6');
+        g.addColorStop(1, '#06b6d4');
+        this.ctx.fillStyle = g;
+        this.ctx.fillRect(this.W*0.15, this.H*0.25, this.W*0.7, this.H*0.5);
+        this.ctx.fillStyle = 'white';
+        this.ctx.font = 'bold 28px system-ui, sans-serif';
+        this.ctx.textAlign = 'center';
+        this.ctx.fillText('Upload an image or click Dissolve', this.W/2, this.H/2);
+        this.baseImageData = this.ctx.getImageData(0, 0, this.W, this.H);
+        this.setState('Idle — ready');
+      }
+
+      loadFile(file) {
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const img = new Image();
+          img.onload = () => {
+            // Draw scaled to fit, preserving aspect ratio
+            this.ctx.clearRect(0, 0, this.W, this.H);
+            const s = Math.min(this.W / img.width, this.H / img.height);
+            const w = Math.floor(img.width * s);
+            const h = Math.floor(img.height * s);
+            const x = Math.floor((this.W - w) / 2);
+            const y = Math.floor((this.H - h) / 2);
+            this.ctx.fillStyle = '#000';
+            this.ctx.fillRect(0, 0, this.W, this.H);
+            this.ctx.drawImage(img, x, y, w, h);
+            this.baseImageData = this.ctx.getImageData(0, 0, this.W, this.H);
+            this.setState('Image loaded');
+          };
+          img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+      }
+
+      makeParticlesFromImage() {
+        this.particles = [];
+        const size = parseInt(this.pixelSizeEl.value, 10);
+        const data = this.baseImageData || this.ctx.getImageData(0, 0, this.W, this.H);
+        const buf = data.data;
+        const W = this.W;
+        for (let y = 0; y < this.H; y += size) {
+          for (let x = 0; x < this.W; x += size) {
+            const idx = (y * W + x) * 4;
+            const a = buf[idx + 3];
+            if (a === 0) continue; // skip fully transparent
+            const r = buf[idx + 0], g = buf[idx + 1], b = buf[idx + 2];
+            const color = `rgba(${r},${g},${b},${(a/255).toFixed(3)})`;
+            this.particles.push(new Particle(x, y, color, size));
+          }
+        }
+        this.setCount();
+      }
+
+      dissolve() {
+        // Build particles from current image and start playing
+        this.makeParticlesFromImage();
+        this.dir = 1; this.setDirText();
+        this.frame = 0; this.setFrame();
+        this.running = true; this.playPauseBtn.textContent = 'Pause';
+        this.setState('Dissolving…');
+        this.loop();
+      }
+
+      reverse() {
+        // Just flip time direction; physics uses reversible mirror logic
+        this.dir *= -1; this.setDirText();
+      }
+
+      toggle() {
+        this.running = !this.running;
+        this.playPauseBtn.textContent = this.running ? 'Pause' : 'Play';
+        if (this.running) this.loop();
+      }
+
+      reset() {
+        this.running = false;
+        this.dir = 1; this.setDirText();
+        this.frame = 0; this.setFrame();
+        this.playPauseBtn.textContent = 'Pause';
+        if (this.baseImageData) {
+          this.ctx.putImageData(this.baseImageData, 0, 0);
+        } else {
+          this.drawDefault();
+        }
+        this.particles.length = 0;
+        this.setCount();
+        this.setState('Reset');
+      }
+
+      loop() {
+        if (!this.running) return;
+        const dt = Math.max(0.0, parseFloat(this.timeScaleEl.value));
+        // Clear
+        this.ctx.fillStyle = '#000';
+        this.ctx.fillRect(0, 0, this.W, this.H);
+        // Step + draw
+        for (let i = 0; i < this.particles.length; i++) {
+          const p = this.particles[i];
+          p.step(dt, this.dir, this.W, this.H);
+          p.draw(this.ctx);
+        }
+        this.frame += (this.dir > 0 ? 1 : -1);
+        this.setFrame();
+        requestAnimationFrame(() => this.loop());
+      }
+    }
+
+    // Boot
+    window.addEventListener('load', () => new App());
+  </script>
+</body>
+</html>
